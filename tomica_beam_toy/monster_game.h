@@ -7,7 +7,8 @@
     待っている画面（目）でビームを当てると始まる。
     キャラクターが1体ずつ右から歩いてくる。
       モンスター : ビームを当てるたびに体力が減る。0 になるとやっつけて★が1つ増える
-      仲間       : 犬・猫・人。当ててもシャボン玉で守られるだけ。当てずに待つと手を振って帰り、★が1つ増える
+      仲間       : 犬・猫・人。当てると「いて！」と言って、ばんそうこうを貼った困った顔になる。
+                   当てずに待つと手を振って帰り、★が1つ増える
     ★が STARS_FOR_BOSS 個たまるとボスが出る。やっつけると花火が上がって★が 0 に戻る。
     GAME_IDLE_MS のあいだビームが来なければ、待っている画面に戻る。
 
@@ -38,7 +39,7 @@ const uint32_t FINALE_MS   = 4500;        // ボスのあとの花火
 const uint32_t BEAM_MS     = 160;         // ビームが見えている時間
 const uint32_t SHAKE_MS    = 250;         // 当たったときに揺れる時間
 const uint32_t FLASH_MS    = 90;          // 当たったときに白く光る時間
-const uint32_t BUBBLE_MS   = 1500;        // シャボン玉が見えている時間
+const uint32_t SAD_MS      = 1500;        // 仲間が当てられたあと困った顔をしている時間
 
 const float GROUND_Y = 122;               // キャラクターの足元
 const float CENTER_X = 120;
@@ -68,7 +69,6 @@ struct Game {
   uint32_t lastInputMs = 0;
   Team     hitTeam = RESCUE;
   uint32_t hitMs = 0;                     // 最後に当たった時刻（0 は当たっていない）
-  uint32_t bubbleMs = 0;
 };
 
 Game game;
@@ -111,7 +111,6 @@ void spawnNext(uint32_t now) {
   game.friendHit = false;
   game.starComing = false;
   game.hitMs = 0;
-  game.bubbleMs = 0;
   game.shown++;
   setState(G_ENTER, now);
   switch (k) {
@@ -145,11 +144,9 @@ void gameHit(Team t, uint32_t now) {
   game.hitTeam = t;
   game.hitMs   = now;
   if (isFriend(game.kind)) {
-    PLAY(CH_HIT, snd_pon);
-    if (M5.Speaker.isPlaying(CH_VOICE) == 0) PLAY(CH_VOICE, snd_voice_friend_hit);
+    PLAY(CH_VOICE, snd_voice_friend_hit);   // 出てきたときのセリフの途中でも、当たったことがわかるように言う
     game.friendHit = true;
-    game.bubbleMs  = now;
-    Serial.println("game: friend protected");
+    Serial.println("game: friend hit");
     return;
   }
   if (t == RESCUE) PLAY(CH_HIT, snd_hit_water);
@@ -213,6 +210,38 @@ void dHeart(float x, float y, float r, uint16_t c) {
 const uint16_t C_BLACK = TFT_BLACK;
 const uint16_t C_WHITE = TFT_WHITE;
 const uint16_t C_PINK  = RGB565(255, 120, 160);
+
+// 困った顔の部品
+// への字の口
+void dFrown(float x, float y, float r, float w, uint16_t c) { dArc(x, y, r, r - w, 205, 335, c); }
+// 困った眉（ハの字。内側が上がる）。(x, y) は眉間、gap は眉間から眉の内側まで
+void dSadBrows(float x, float y, float gap, float len, float w, uint16_t c) {
+  dLine(x - gap - len, y, x - gap, y - len * 0.5f, w, c);
+  dLine(x + gap + len, y, x + gap, y - len * 0.5f, w, c);
+}
+// 涙。(x, y) は下の丸いところの真ん中
+void dTear(float x, float y, float r) {
+  dTri(x - r * 0.95f, y - r * 0.3f, x + r * 0.95f, y - r * 0.3f, x, y - r * 2.4f, RGB565(60, 160, 255));
+  dCircle(x, y, r, RGB565(60, 160, 255));
+  dCircle(x - r * 0.3f, y - r * 0.2f, r * 0.35f, C_WHITE);
+}
+// ばんそうこう 1 枚。(x, y) は真ん中、a は傾き（ラジアン）
+void dBandage(float x, float y, float len, float w, float a, float k) {
+  float dx = cosf(a) * len / 2, dy = sinf(a) * len / 2;
+  dLine(x - dx, y - dy, x + dx, y + dy, w / 2 + 0.8f * k, RGB565(170, 100, 40));   // ふち
+  dLine(x - dx, y - dy, x + dx, y + dy, w / 2, RGB565(255, 200, 140));
+  dLine(x - dx * 0.25f, y - dy * 0.25f, x + dx * 0.25f, y + dy * 0.25f, w * 0.32f, C_WHITE);   // ガーゼ
+  for (int s = -1; s <= 1; s += 2)                               // 小さな穴
+    for (int i = 0; i < 2; i++) {
+      float f = s * (0.55f + i * 0.2f);
+      dCircle(x + dx * f, y + dy * f, 0.7f * k, RGB565(200, 130, 70));
+    }
+}
+// ばんそうこうを × に 2 枚貼る。(x, y) から上下に 9k、左右に 11k ほど広がるので、眉にかからない高さに置く
+void dBandageCross(float x, float y, float k) {
+  dBandage(x, y, 17 * k, 6 * k, 0.6f, k);
+  dBandage(x, y, 17 * k, 6 * k, -0.6f, k);
+}
 
 // ---------------------------------------------------------------- モンスター
 // (x, gy) は足元の真ん中、k は大きさ。flash のときは体を白くする。怒った目・牙・角でモンスターだとわかるようにする
@@ -337,8 +366,9 @@ void drawBoss(float x, float gy, float k, uint32_t now, bool flash) {
 
 // ---------------------------------------------------------------- 仲間
 // にっこり顔・丸い目・明るい色でモンスターと見分けられるようにする。wave は手やしっぽを振る量（0〜1）
+// sad のときは困った顔（ハの字の眉・への字の口・涙）、bandage のときは頭にばんそうこうを貼る
 
-void drawDog(float x, float gy, float k, uint32_t now, float wave) {
+void drawDog(float x, float gy, float k, uint32_t now, float wave, bool sad, bool bandage) {
   uint16_t fur = RGB565(200, 130, 60), dark = RGB565(110, 60, 20), cream = RGB565(255, 230, 190);
   float wag = sinf(now * (0.02f + 0.02f * wave)) * 10 * k;
   dLine(x + 24 * k, gy - 24 * k, x + 40 * k + wag * 0.3f, gy - 42 * k + wag * 0.4f, 4 * k, fur);   // しっぽ
@@ -356,11 +386,18 @@ void drawDog(float x, float gy, float k, uint32_t now, float wave) {
     dCircle(hx + s * 9 * k + 1.5f * k, hy - 7.5f * k, 1.6f * k, C_WHITE);
   }
   dEllipse(hx, hy + 3 * k, 5 * k, 3.5f * k, C_BLACK);          // 鼻
-  dEllipse(hx, hy + 14 * k, 4 * k, 5 * k, C_PINK);            // 舌
-  dSmile(hx, hy + 6 * k, 8 * k, 2 * k, C_BLACK);
+  if (sad) {
+    dSadBrows(hx, hy - 12 * k, 3.5f * k, 7 * k, 1.6f * k, dark);
+    dFrown(hx, hy + 15 * k, 6 * k, 2 * k, C_BLACK);
+    dTear(hx - 13 * k, hy + 2 * k, 2.8f * k);
+  } else {
+    dEllipse(hx, hy + 14 * k, 4 * k, 5 * k, C_PINK);          // 舌
+    dSmile(hx, hy + 6 * k, 8 * k, 2 * k, C_BLACK);
+  }
+  if (bandage) dBandageCross(hx + 9 * k, hy - 26 * k, k);        // 頭のてっぺん
 }
 
-void drawCat(float x, float gy, float k, uint32_t now, float wave) {
+void drawCat(float x, float gy, float k, uint32_t now, float wave, bool sad, bool bandage) {
   uint16_t fur = RGB565(255, 170, 60), dark = RGB565(200, 100, 20), cream = RGB565(255, 240, 210);
   float sway = sinf(now * (0.004f + 0.01f * wave)) * 8 * k;
   dLine(x + 18 * k, gy - 8 * k, x + 34 * k, gy - 22 * k, 4 * k, fur);       // しっぽ
@@ -377,17 +414,29 @@ void drawCat(float x, float gy, float k, uint32_t now, float wave) {
   dCircle(hx, hy, 23 * k, fur);
   for (int i = -1; i <= 1; i++) dLine(hx + i * 6 * k, hy - 21 * k, hx + i * 5 * k, hy - 14 * k, 1.8f * k, dark);  // しま
   for (int s = -1; s <= 1; s += 2) {
-    dHappyEye(hx + s * 9 * k, hy - 1 * k, 6 * k, 2.2f * k, C_BLACK);
+    if (sad) {                                                 // 目を開いて困っている
+      dCircle(hx + s * 9 * k, hy - 1 * k, 3.8f * k, C_BLACK);
+      dCircle(hx + s * 9 * k + 1.2f * k, hy - 2.2f * k, 1.3f * k, C_WHITE);
+    } else {
+      dHappyEye(hx + s * 9 * k, hy - 1 * k, 6 * k, 2.2f * k, C_BLACK);
+    }
     dEllipse(hx + s * 14 * k, hy + 8 * k, 4 * k, 2.5f * k, C_PINK);   // ほっぺ
     for (int w = -1; w <= 1; w++)                              // ひげ
       dLine(hx + s * 12 * k, hy + 7 * k + w * 3 * k, hx + s * 30 * k, hy + 5 * k + w * 6 * k, 0.8f * k, C_BLACK);
   }
   dTri(hx - 3 * k, hy + 4 * k, hx + 3 * k, hy + 4 * k, hx, hy + 7 * k, C_PINK);
-  dSmile(hx - 3 * k, hy + 8 * k, 3.5f * k, 1.4f * k, C_BLACK);  // ω の口
-  dSmile(hx + 3 * k, hy + 8 * k, 3.5f * k, 1.4f * k, C_BLACK);
+  if (sad) {
+    dSadBrows(hx, hy - 8 * k, 3 * k, 8 * k, 1.5f * k, C_BLACK);
+    dFrown(hx, hy + 13 * k, 4.5f * k, 1.6f * k, C_BLACK);
+    dTear(hx - 10 * k, hy + 6 * k, 2.6f * k);
+  } else {
+    dSmile(hx - 3 * k, hy + 8 * k, 3.5f * k, 1.4f * k, C_BLACK);  // ω の口
+    dSmile(hx + 3 * k, hy + 8 * k, 3.5f * k, 1.4f * k, C_BLACK);
+  }
+  if (bandage) dBandageCross(hx + 2 * k, hy - 22 * k, k);         // 頭のてっぺん（しまの上）
 }
 
-void drawPerson(float x, float gy, float k, uint32_t now, float wave) {
+void drawPerson(float x, float gy, float k, uint32_t now, float wave, bool sad, bool bandage) {
   uint16_t skin = RGB565(255, 210, 170), hair = RGB565(60, 30, 10), shirt = RGB565(40, 150, 255), pants = RGB565(30, 60, 160);
   float bob = fabsf(sinf(now * 0.006f)) * 2 * k;
   float top = gy - bob;
@@ -413,7 +462,14 @@ void drawPerson(float x, float gy, float k, uint32_t now, float wave) {
     dCircle(x + s * 7 * k + 1 * k, fy - 2 * k, 1 * k, C_WHITE);
     dEllipse(x + s * 12 * k, fy + 6 * k, 4 * k, 2.5f * k, C_PINK);
   }
-  dSmile(x, fy + 4 * k, 8 * k, 2.2f * k, C_BLACK);
+  if (sad) {
+    dSadBrows(x, fy - 6 * k, 2.5f * k, 6 * k, 1.3f * k, C_BLACK);
+    dFrown(x, fy + 12 * k, 5 * k, 1.8f * k, C_BLACK);
+    dTear(x - 8 * k, fy + 5 * k, 2.4f * k);
+  } else {
+    dSmile(x, fy + 4 * k, 8 * k, 2.2f * k, C_BLACK);
+  }
+  if (bandage) dBandageCross(x + 6 * k, fy - 20 * k, k);          // 前髪の上
 }
 
 // ---------------------------------------------------------------- 演出
@@ -437,15 +493,16 @@ float charScale(Kind k) {
   }
 }
 
-void drawCharacter(Kind kind, float x, float k, uint32_t now, bool flash, float wave) {
+// flash はモンスターだけ、wave・sad・bandage は仲間だけが使う
+void drawCharacter(Kind kind, float x, float k, uint32_t now, bool flash, float wave, bool sad = false, bool bandage = false) {
   switch (kind) {
-    case K_SLIME:   drawSlime(x, GROUND_Y, k, now, flash);   break;
-    case K_CYCLOPS: drawCyclops(x, GROUND_Y, k, now, flash); break;
-    case K_OGRE:    drawOgre(x, GROUND_Y, k, now, flash);    break;
-    case K_BOSS:    drawBoss(x, GROUND_Y, k, now, flash);    break;
-    case K_DOG:     drawDog(x, GROUND_Y, k, now, wave);      break;
-    case K_CAT:     drawCat(x, GROUND_Y, k, now, wave);      break;
-    case K_PERSON:  drawPerson(x, GROUND_Y, k, now, wave);   break;
+    case K_SLIME:   drawSlime(x, GROUND_Y, k, now, flash);                   break;
+    case K_CYCLOPS: drawCyclops(x, GROUND_Y, k, now, flash);                 break;
+    case K_OGRE:    drawOgre(x, GROUND_Y, k, now, flash);                    break;
+    case K_BOSS:    drawBoss(x, GROUND_Y, k, now, flash);                    break;
+    case K_DOG:     drawDog(x, GROUND_Y, k, now, wave, sad, bandage);        break;
+    case K_CAT:     drawCat(x, GROUND_Y, k, now, wave, sad, bandage);        break;
+    case K_PERSON:  drawPerson(x, GROUND_Y, k, now, wave, sad, bandage);     break;
   }
 }
 
@@ -491,14 +548,6 @@ void drawBeam(Team t, float tx, float ty, uint32_t since) {
 void drawImpact(float x, float y) {
   fillStar(x, y, 22, RGB565(255, 120, 0));
   fillStar(x, y, 14, RGB565(255, 240, 0));
-}
-
-void drawBubble(float x, float y, float r, uint32_t now) {
-  float rr = r + sinf(now * 0.02f) * 2;
-  uint16_t c = RGB565(120, 220, 255);
-  for (int i = 0; i < 3; i++) canvas.drawCircle(sx(x), sy(y), sr(rr) - i, c);
-  dArc(x, y, rr - 5, rr - 9, 200, 250, C_WHITE);                  // 光っているところ
-  dCircle(x + rr * 0.45f, y - rr * 0.5f, 3, C_WHITE);
 }
 
 void drawExplosion(float x, float y, float p, uint16_t debris) {
@@ -598,7 +647,7 @@ void gameUpdate(uint32_t now) {
       if (isFriend(game.kind) && t >= FRIEND_WAIT_MS) {
         setState(G_LEAVE, now);
         if (!game.friendHit) {
-          PLAY(CH_VOICE, snd_voice_kind);
+          PLAY(CH_VOICE, snd_voice_bye);
           PLAY(CH_FX, snd_kira);
           game.starComing = true;
         }
@@ -679,14 +728,13 @@ void gameUpdate(uint32_t now) {
   bool monster = !isFriend(game.kind);
 
   if (game.st == G_ENTER || game.st == G_WAIT || game.st == G_LEAVE) {
+    float shake = sinceHit < SHAKE_MS ? sinf(sinceHit * 0.09f) * 5 * (1 - (float)sinceHit / SHAKE_MS) : 0;
     if (monster) {
-      float shake = sinceHit < SHAKE_MS ? sinf(sinceHit * 0.09f) * 5 * (1 - (float)sinceHit / SHAKE_MS) : 0;
       float km = k * (0.8f + 0.2f * game.hp / game.maxHp);           // やられるほど小さくなる
       drawCharacter(game.kind, x + shake, km, now, sinceHit < FLASH_MS, 0);
     } else {
       float wave = game.st == G_LEAVE ? 1 : 0;
-      drawCharacter(game.kind, x, k, now, false, wave);
-      if (game.bubbleMs && now - game.bubbleMs < BUBBLE_MS) drawBubble(x, ty - 4, 56 * k, now);
+      drawCharacter(game.kind, x + shake, k, now, false, wave, sinceHit < SAD_MS, game.friendHit);
       if (game.st == G_LEAVE && !game.friendHit) {                   // やさしくできたらハート
         float hp = fminf(1, (float)t / 400);
         dHeart(x, ty - 58 - 10 * hp, 9 * hp + 1, C_PINK);

@@ -67,8 +67,13 @@ int main(int argc, char** argv) {
     drawBeam(RESCUE, CENTER_X, targetY(K_CYCLOPS), 60); drawImpact(CENTER_X, targetY(K_CYCLOPS)); drawHpBar(1, 4); drawStars(3); snap("hit_water");
     drawBackground(false, 5000); drawCharacter(K_OGRE, CENTER_X, 1.0f, 5000, false, 0);
     drawBeam(SPORTS, CENTER_X, targetY(K_OGRE), 60); drawImpact(CENTER_X, targetY(K_OGRE)); drawHpBar(3, 5); drawStars(3); snap("hit_zap");
-    drawBackground(false, 5000); drawCharacter(K_DOG, CENTER_X, 1, 5000, false, 0);
-    drawBeam(RESCUE, CENTER_X, targetY(K_DOG), 60); drawBubble(CENTER_X, targetY(K_DOG) - 4, 56, 5000); drawStars(3); snap("dog_bubble");
+    const char* sadNames[] = {"dog_hit", "cat_hit", "person_hit"};
+    for (int k = K_DOG; k <= K_PERSON; k++) {         // 当てられた仲間（困った顔とばんそうこう）
+      drawBackground(false, 5000); drawCharacter((Kind)k, CENTER_X, 1, 5000, false, 0, true, true);
+      if (k == K_DOG) drawBeam(RESCUE, CENTER_X, targetY(K_DOG), 60);
+      drawStars(3); snap(sadNames[k - K_DOG]);
+    }
+    drawBackground(false, 5000); drawCharacter(K_CAT, CENTER_X, 1, 5000, false, 0, false, true); drawStars(3); snap("cat_bandage_only");
     drawBackground(false, 5000); drawCharacter(K_PERSON, 90, 1, 5000, false, 1); dHeart(90, targetY(K_PERSON) - 68, 10, C_PINK); drawStars(3); drawFlyingStar(120, 60, 3, 0.5f); snap("person_leave");
     drawBackground(false, 5000); drawExplosion(CENTER_X, targetY(K_SLIME), 0.3f, bodyColor(K_SLIME)); drawHpBar(0, 3); drawStars(3); snap("blast");
     drawFireworks(1500); snap("fireworks");
@@ -97,7 +102,7 @@ int main(int argc, char** argv) {
         tap(shots++ % 2 ? RESCUE : SPORTS, 150); stepMs(200);
       }
     } else if (game.st == G_WAIT && isFriend(game.kind) && friendHits == 0) {
-      friendHits++; tap(RESCUE, 150); stepMs(100); savePPM("out/f_friend_bubble.ppm");
+      friendHits++; tap(RESCUE, 150); stepMs(100); savePPM("out/f_friend_hit.ppm");
     } else {
       stepMs(10);
     }

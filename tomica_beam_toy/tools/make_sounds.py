@@ -31,15 +31,15 @@ VOICES = {
     "voice_mode_dispatch": "出動モード！",
     "voice_mode_monster": "モンスター退治モード！",
     # モンスター退治モード
-    "voice_monster": "モンスターだ！やっつけろ！",
+    "voice_monster": "モンスターが出たのだ！",
     "voice_defeat": "やったー！",
-    "voice_dog": "わんちゃんだよ。なかよし！",
-    "voice_cat": "ねこちゃんだよ。なかよし！",
-    "voice_person": "おともだちだよ。なかよし！",
-    "voice_friend_hit": "ともだちだよー",
-    "voice_kind": "やさしいね！",
-    "voice_boss": "ボスモンスターだ！がんばれ！",
-    "voice_boss_defeat": "ぜんぶやっつけた！すごい！",
+    "voice_dog": "わんちゃんなのだ",
+    "voice_cat": "ねこちゃんなのだ",
+    "voice_person": "おともだちなのだ",
+    "voice_friend_hit": "いて！",
+    "voice_bye": "ばいばーい",
+    "voice_boss": "ボスモンスターだ！",
+    "voice_boss_defeat": "ぜんぶやっつけたのだ！すごいのだ！",
 }
 
 
@@ -254,13 +254,6 @@ def kira():
     return loud(out, 1.5)
 
 
-def pon():
-    """仲間のシャボン玉にビームが当たった音。「ポヨン」"""
-    s, t = sweep(350, 1100, 0.18, "sin", 0.4)
-    s *= np.sin(np.pi * t / 0.18) ** 0.5
-    return loud(s, 1.3)
-
-
 def fanfare():
     """ボスをやっつけたときのファンファーレ"""
     seq = [(523, 0.12), (659, 0.12), (784, 0.12), (1047, 0.25), (784, 0.12), (1047, 0.7)]
@@ -297,7 +290,6 @@ def main():
     snd["hit_zap"] = hit_zap()
     snd["explode"] = explode()
     snd["kira"] = kira()
-    snd["pon"] = pon()
     snd["fanfare"] = fanfare()
 
     lines = ["// make_sounds.py が作るファイル。手で直さない", "#pragma once", "#include <stdint.h>", "",
