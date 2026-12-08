@@ -2,12 +2,20 @@
   tomica_beam_toy.ino
 
   トミカビームを M5Stack Basic に当てると、チームに合わせて声・効果音・画面が動くおもちゃ。
+  本体のボタンでモードを切り替える。A: 出動モード、B: モンスター退治モード（最後に選んだモードを覚えておく）
+
+  出動モード
     レスキューチーム（パトカー・消防車）            : 「レスキューチーム出動！」のあと、押している間サイレン。
                                                      画面は赤色灯、背景は白と赤の点滅
     スポーツカーチーム（茶色GT-R・セーフティーカー）: 「スポーツカーチーム出動！」のあと、押している間エンジン音。
                                                      画面はタイヤ、背景は白と青の点滅
   離すと止まる。声は押すたびに言う。
   待っている間は、白い画面に2つの目が出て、黒目が左右にきょろきょろ動く。
+
+  モンスター退治モード（monster_game.h）
+    ビームを当てると始まる。モンスターと仲間（犬・猫・人）が1体ずつ出てくる。
+    モンスターはビームを何発か当てるとやっつけられて★が1つ増える。仲間には当てずに待つと★が増える。
+    ★が5つたまるとボスが出る。
 
   配線   : CHQ1838D の VCC -> 3V3、GND -> GND、OUT -> G21（M5StickC Plus は G26）
            M5Stack Basic は画面の上のソケットに G21・GND・3V3 が並んでいるので、足を切って直接差せる
@@ -21,6 +29,7 @@
 */
 
 #include <M5Unified.h>
+#include <Preferences.h>
 #include "sounds.h"
 
 const uint8_t VOLUME = 255;               // 音量（0〜255）
@@ -28,7 +37,10 @@ const uint8_t VOLUME = 255;               // 音量（0〜255）
 // Arduino は関数の宣言をスケッチ先頭に自動で足すので、関数が使う型は最初の関数より前に置く
 enum Frame : uint8_t { F_NONE, F_RESCUE_PRESS, F_RESCUE_RELEASE, F_SPORTS_PRESS, F_SPORTS_RELEASE };
 enum Team  : uint8_t { NO_TEAM, RESCUE, SPORTS };
-enum Mode  : uint8_t { IDLE, VOICE, EFFECT };
+enum Mode  : uint8_t { IDLE, VOICE, EFFECT };          // 出動モードの音の状態
+enum ToyMode : uint8_t { MODE_DISPATCH, MODE_MONSTER };  // おもちゃのモード
+
+ToyMode toyMode = MODE_DISPATCH;
 
 // ---------------------------------------------------------------- 受信
 
@@ -101,6 +113,7 @@ Decoder decoder;
 
 const uint8_t  CH_VOICE        = 0;
 const uint8_t  CH_FX           = 1;
+const uint8_t  CH_HIT          = 2;       // モンスター退治でビームが当たった音
 const uint32_t HOLD_TIMEOUT_MS = 300;     // 押している間の信号がこれだけ来なければ、離したとみなす
 const uint32_t RESUME_MS       = 1000;    // 信号が途切れて止めたあと、これ以内に戻れば声を飛ばして効果音から再開する
 
@@ -230,6 +243,25 @@ void drawTire(bool white, uint32_t now) {
   canvas.fillCircle(sx(cx), sy(cy), sr(5), 0x4208);
 }
 
+// 色を RGB565 で作る。M5Stack Basic は 8 ビット（RGB332）で描くので、色は粗くなる
+// （関数にしないのは、Arduino が自動で足す関数の宣言と constexpr が食い違わないようにするため）
+#define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+
+// 5つの角の星
+void fillStar(float cx, float cy, float r, uint16_t color) {
+  float px[10], py[10];
+  for (int i = 0; i < 10; i++) {
+    float a  = -PI / 2 + i * PI / 5;
+    float rr = (i % 2 == 0) ? r : r * 0.45f;
+    px[i] = cx + cosf(a) * rr;
+    py[i] = cy + sinf(a) * rr;
+  }
+  for (int i = 0; i < 10; i++) {
+    int j = (i + 1) % 10;
+    canvas.fillTriangle(sx(cx), sy(cy), sx(px[i]), sy(py[i]), sx(px[j]), sy(py[j]), color);
+  }
+}
+
 // 待っている間の目。黒目が左右にきょろきょろ動く
 const int EYE_X[2]   = {72, 168};
 const int EYE_R      = 46;                // 外側の黒い円
@@ -263,6 +295,16 @@ void drawEyes() {
     canvas.fillCircle(sx(EYE_X[i]), sy(67.5f), sr(EYE_WHITE), TFT_WHITE);
     canvas.fillCircle(sx(EYE_X[i] + pupilX), sy(67.5f), sr(PUPIL_R), TFT_BLACK);
   }
+  if (toyMode == MODE_MONSTER) {          // モンスター退治モードの目印に、右上に小さな星を出す
+    fillStar(226, 12, 10, RGB565(240, 150, 0));
+    fillStar(226, 12, 7, RGB565(255, 230, 0));
+  }
+}
+
+// 待っている画面。force が true なら目が動いていなくても描き直す
+void showIdle(uint32_t now, bool force) {
+  bool moved = updateEyes(now);
+  if (moved || force) { drawEyes(); canvas.pushSprite(0, 0); }
 }
 
 void updateScreen(uint32_t now) {
@@ -271,8 +313,7 @@ void updateScreen(uint32_t now) {
   if (now - lastDraw < FRAME_MS) return;
   lastDraw = now;
   if (mode == IDLE) {
-    bool moved = updateEyes(now);
-    if (moved || !idleShown) { drawEyes(); canvas.pushSprite(0, 0); }
+    showIdle(now, !idleShown);
     idleShown = true;
     return;
   }
@@ -281,6 +322,28 @@ void updateScreen(uint32_t now) {
   if (team == RESCUE) drawRescue(white, now);
   else                drawTire(white, now);
   canvas.pushSprite(0, 0);
+}
+
+// ---------------------------------------------------------------- モンスター退治モード
+
+#include "monster_game.h"
+
+// ---------------------------------------------------------------- モードの切り替え
+
+Preferences prefs;
+
+void setToyMode(ToyMode m) {
+  M5.Speaker.stop();
+  mode     = IDLE;                        // 出動モードの状態を戻す
+  held     = false;
+  lostTeam = NO_TEAM;
+  gameReset();
+  if (m != toyMode) prefs.putUChar("mode", m);
+  toyMode = m;
+  if (m == MODE_DISPATCH) M5.Speaker.playRaw(snd_voice_mode_dispatch, sizeof(snd_voice_mode_dispatch), SND_RATE, false, 1, CH_VOICE, true);
+  else                    M5.Speaker.playRaw(snd_voice_mode_monster, sizeof(snd_voice_mode_monster), SND_RATE, false, 1, CH_VOICE, true);
+  showIdle(millis(), true);
+  Serial.printf("mode: %s\n", m == MODE_DISPATCH ? "dispatch" : "monster");
 }
 
 // ---------------------------------------------------------------- メイン
@@ -306,6 +369,10 @@ void setup() {
   }
   Serial.printf("screen %dx%d, %d bit\n", W, H, canvas.getColorDepth());
 
+  prefs.begin("tomica_toy", false);
+  toyMode = prefs.getUChar("mode", MODE_DISPATCH) == MODE_MONSTER ? MODE_MONSTER : MODE_DISPATCH;
+  Serial.printf("mode: %s\n", toyMode == MODE_DISPATCH ? "dispatch" : "monster");
+
   pinMode(IR_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(IR_PIN), onEdge, CHANGE);
   Serial.println("tomica_beam_toy ready");
@@ -313,21 +380,28 @@ void setup() {
 
 void loop() {
   M5.update();
+  if (M5.BtnA.wasPressed()) setToyMode(MODE_DISPATCH);
+  if (M5.BtnB.wasPressed()) setToyMode(MODE_MONSTER);
   uint32_t now = millis();
+  bool dispatch = toyMode == MODE_DISPATCH;
 
   while (ringTail != ringHead) {
     uint8_t t = ringTail;
     Frame f = decoder.feed(ringDur[t], ringMark[t]);
     ringTail = (t + 1) % RING;
     switch (f) {
-      case F_RESCUE_PRESS:   onPress(RESCUE, now); break;
-      case F_SPORTS_PRESS:   onPress(SPORTS, now); break;
-      case F_RESCUE_RELEASE: onRelease(RESCUE);    break;
-      case F_SPORTS_RELEASE: onRelease(SPORTS);    break;
+      case F_RESCUE_PRESS:   dispatch ? onPress(RESCUE, now) : gamePress(RESCUE, now); break;
+      case F_SPORTS_PRESS:   dispatch ? onPress(SPORTS, now) : gamePress(SPORTS, now); break;
+      case F_RESCUE_RELEASE: dispatch ? onRelease(RESCUE)    : gameRelease(RESCUE);    break;
+      case F_SPORTS_RELEASE: dispatch ? onRelease(SPORTS)    : gameRelease(SPORTS);    break;
       default: break;
     }
   }
 
-  updateSound(now);
-  updateScreen(now);
+  if (dispatch) {
+    updateSound(now);
+    updateScreen(now);
+  } else {
+    gameUpdate(now);
+  }
 }

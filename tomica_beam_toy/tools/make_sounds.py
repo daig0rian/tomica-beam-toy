@@ -3,7 +3,8 @@
     uv run --no-project --with numpy -- python tools/make_sounds.py   （tomica_beam_toy フォルダで実行）
 
 声は VOICEVOX（ずんだもん）で作る。VOICEVOX が起動していないときは tools/voice_cache の WAV を使う。
-サイレンとエンジン音は波形を計算して作る。
+キャッシュにも無いセリフは、仮の「ピポパ」という音にする（VOICEVOX を起動して作り直すと声になる）。
+サイレン・エンジン音・モンスター退治の効果音は波形を計算して作る。
 """
 import io
 import json
@@ -23,8 +24,22 @@ PREVIEW = SKETCH / "sounds_preview"
 VOICEVOX = "http://127.0.0.1:50021"
 
 VOICES = {
+    # 出動モード
     "voice_rescue": "レスキューチーム出動！",
     "voice_sports": "スポーツカーチーム出動！",
+    # モードの切り替え
+    "voice_mode_dispatch": "出動モード！",
+    "voice_mode_monster": "モンスター退治モード！",
+    # モンスター退治モード
+    "voice_monster": "モンスターだ！やっつけろ！",
+    "voice_defeat": "やったー！",
+    "voice_dog": "わんちゃんだよ。なかよし！",
+    "voice_cat": "ねこちゃんだよ。なかよし！",
+    "voice_person": "おともだちだよ。なかよし！",
+    "voice_friend_hit": "ともだちだよー",
+    "voice_kind": "やさしいね！",
+    "voice_boss": "ボスモンスターだ！がんばれ！",
+    "voice_boss_defeat": "ぜんぶやっつけた！すごい！",
 }
 
 
@@ -91,8 +106,27 @@ def loud(x, drive=2.0):
     return np.tanh(drive * x) / np.tanh(drive)
 
 
+def placeholder_voice(text):
+    """声が無いときの仮の音。文字数ぶんだけ「ピポパ」と鳴らす"""
+    n = len([c for c in text if c not in "！？。、ー〜!? "])
+    notes = [660, 880, 740, 990]
+    out = []
+    for i in range(n):
+        t = np.arange(int(0.09 * RATE)) / RATE
+        f = notes[i % len(notes)]
+        out += [np.sign(np.sin(2 * np.pi * f * t)) * 0.5 * np.exp(-t / 0.05), np.zeros(int(0.03 * RATE))]
+    return loud(np.concatenate(out), 1.2)
+
+
+missing_voices = []
+
+
 def voice(name):
-    return loud(highpass(read_wav(CACHE / f"{name}.wav"), 150), 1.5)
+    path = CACHE / f"{name}.wav"
+    if not path.exists():
+        missing_voices.append(name)
+        return placeholder_voice(VOICES[name])
+    return loud(highpass(read_wav(path), 150), 1.5)
 
 
 # ---------------------------------------------------------------- サイレン（うーうー）
@@ -151,6 +185,96 @@ def engine():
     return loud(intro / peak * 1.0, 1.8), loud(loop / peak * 1.0, 1.8)
 
 
+# ---------------------------------------------------------------- モンスター退治の効果音
+
+def lowpass(x, fc):
+    # 1 次の IIR。ノイズを丸くするのに使う
+    a = np.exp(-2 * np.pi * fc / RATE)
+    y = np.zeros_like(x)
+    prev = 0.0
+    for i, v in enumerate(x):
+        prev = (1 - a) * v + a * prev
+        y[i] = prev
+    return y
+
+
+def sweep(f0, f1, dur, shape="sin", curve=1.0):
+    """f0 から f1 へ音の高さを変える。返り値は (音, 時刻)"""
+    t = np.arange(int(dur * RATE)) / RATE
+    f = f0 + (f1 - f0) * (t / dur) ** curve
+    ph = np.cumsum(f) / RATE
+    if shape == "saw":
+        return 2 * (ph % 1) - 1, t
+    if shape == "square":
+        return np.sign(np.sin(2 * np.pi * ph)), t
+    return np.sin(2 * np.pi * ph), t
+
+
+def hit_water():
+    """レスキューチームのビームが当たった音。「シュパッ」"""
+    rng = np.random.default_rng(10)
+    t = np.arange(int(0.22 * RATE)) / RATE
+    hiss = highpass(rng.standard_normal(len(t)), 2500) * np.exp(-t / 0.05)
+    drop, td = sweep(1400, 500, 0.12)
+    drop *= np.exp(-td / 0.04)
+    s = hiss * 0.8
+    s[int(0.05 * RATE):int(0.05 * RATE) + len(drop)] += drop
+    return loud(s, 2.0)
+
+
+def hit_zap():
+    """スポーツカーチームのビームが当たった音。「ビリッ」"""
+    s, t = sweep(1800, 300, 0.2, "saw", 0.5)
+    buzz = 0.6 + 0.4 * np.sign(np.sin(2 * np.pi * 45 * t))
+    rng = np.random.default_rng(11)
+    s = (s + 0.4 * rng.standard_normal(len(t))) * buzz * np.exp(-t / 0.08)
+    return loud(highpass(s, 200), 2.0)
+
+
+def explode():
+    """モンスターをやっつけた音。「ドカーン」"""
+    rng = np.random.default_rng(12)
+    t = np.arange(int(0.9 * RATE)) / RATE
+    rumble = lowpass(rng.standard_normal(len(t)), 900) * 6 * np.exp(-t / 0.25)
+    crackle = (rng.random(len(t)) < 0.004) * rng.standard_normal(len(t)) * 3 * np.exp(-t / 0.4)
+    thump, tt = sweep(220, 70, 0.25)
+    s = rumble + crackle
+    s[:len(thump)] += thump * np.exp(-tt / 0.1)
+    return loud(highpass(s, 120), 2.2)
+
+
+def kira():
+    """★が増える音。「キラーン」"""
+    out = np.zeros(int(0.45 * RATE))
+    for i, f in enumerate([1568, 2093, 2637]):
+        t = np.arange(int(0.3 * RATE)) / RATE
+        b = np.sin(2 * np.pi * f * t) * np.exp(-t / 0.08)
+        st = int(i * 0.06 * RATE)
+        out[st:st + len(b)] += b
+    return loud(out, 1.5)
+
+
+def pon():
+    """仲間のシャボン玉にビームが当たった音。「ポヨン」"""
+    s, t = sweep(350, 1100, 0.18, "sin", 0.4)
+    s *= np.sin(np.pi * t / 0.18) ** 0.5
+    return loud(s, 1.3)
+
+
+def fanfare():
+    """ボスをやっつけたときのファンファーレ"""
+    seq = [(523, 0.12), (659, 0.12), (784, 0.12), (1047, 0.25), (784, 0.12), (1047, 0.7)]
+    out = []
+    for f, d in seq:
+        t = np.arange(int(d * RATE)) / RATE
+        tone = sum(np.sin(2 * np.pi * f * k * t) / k for k in (1, 2, 3, 4))
+        env = np.minimum(1, t / 0.01) * np.where(t < d - 0.03, 1.0, np.maximum(0, (d - t) / 0.03))
+        if d > 0.5:
+            env *= np.exp(-t / 0.6)
+        out.append(tone * env)
+    return loud(np.concatenate(out), 1.5)
+
+
 # ---------------------------------------------------------------- 書き出し
 
 def to_i8(x):
@@ -169,6 +293,12 @@ def main():
     snd = {name: voice(name) for name in VOICES}
     snd["siren_loop"] = siren()
     snd["engine_intro"], snd["engine_loop"] = engine()
+    snd["hit_water"] = hit_water()
+    snd["hit_zap"] = hit_zap()
+    snd["explode"] = explode()
+    snd["kira"] = kira()
+    snd["pon"] = pon()
+    snd["fanfare"] = fanfare()
 
     lines = ["// make_sounds.py が作るファイル。手で直さない", "#pragma once", "#include <stdint.h>", "",
              f"const uint32_t SND_RATE = {RATE};", ""]
@@ -184,6 +314,11 @@ def main():
     sports = np.concatenate([snd["voice_sports"], snd["engine_intro"], np.tile(snd["engine_loop"], 3)])
     for name, x in [("rescue", rescue), ("sports", sports)] + list(snd.items()):
         write_wav(PREVIEW / f"{name}.wav", x)
+
+    total = sum(len(x) for x in snd.values())
+    print(f"total: {total / 1024:.0f} KB")
+    if missing_voices:
+        print("WARNING: VOICEVOX が無く、キャッシュにも無いので仮の音にしたセリフ:", ", ".join(missing_voices))
 
 
 if __name__ == "__main__":
